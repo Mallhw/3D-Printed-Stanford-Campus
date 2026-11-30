@@ -11,8 +11,17 @@ thick plastic stays dim, so the map is drawn in thickness:
                    building shines through as brightly as one in the open
 
 Run:  .venv/bin/python -I thin_map.py <folder with the .3mf and georeference.json>
+
+For a different panel, shrink the map and set the pixel spacing, e.g. a
+192 mm panel with 3 mm pixels:
+
+    .venv/bin/python -I thin_map.py <folder> --scale 0.87 --pitch 3 --out thin-p3
+
+--scale shrinks the map and its building heights. The plate thicknesses
+above stay the same, because they set how much light gets through.
 """
 
+import argparse
 import json
 import re
 import sys
@@ -36,11 +45,9 @@ from build_terrain import OUT, check_watertight, volume_cm3, write_stl
 GRID = 0.3                 # mm between mesh points
 GROUND, ROAD, WATER, WOODS = 0.8, 0.6, 0.6, 1.0     # plate thickness in mm
 MAX_BUILDING = 8.0         # cap so Hoover Tower is not a fragile needle
-PANEL_PX, PANEL_PITCH = 64, 4.0                     # 64x64 matrix, 4 mm per pixel
+PANEL_PX = 64              # 64x64 matrix
 SKIN = 0.8                 # roof thickness over the hollow under each building
-RIB_PITCH = 8.0            # thin ribs under big roofs so they do not sag while printing
 SAMPLE_STEP = 0.09
-DEST = OUT / "thin"
 
 
 def load_parts(path):
@@ -105,7 +112,7 @@ def clean_outline(covered):
             part |= bad
 
 
-def hollow_under(top):
+def hollow_under(top, rib_pitch):
     """Underside height: 0 on the ground, raised under buildings to leave a thin roof."""
     yy, xx = np.mgrid[-2:3, -2:3]
     disk = yy * yy + xx * xx <= 4
@@ -116,7 +123,7 @@ def hollow_under(top):
     # ribs sit on the lines between LED pixels, measured from the plate centre
     x = np.arange(cols) * GRID - (cols - 1) * GRID / 2
     y = np.arange(rows) * GRID - (rows - 1) * GRID / 2
-    on_rib = lambda v: np.abs((v + RIB_PITCH / 2) % RIB_PITCH - RIB_PITCH / 2) <= GRID
+    on_rib = lambda v: np.abs((v + rib_pitch / 2) % rib_pitch - rib_pitch / 2) <= GRID
     bottom[on_rib(y)[:, None] | on_rib(x)[None, :]] = 0
     return bottom
 
@@ -142,13 +149,15 @@ def plate_mesh(thickness, inside, bottom):
     return verts, np.concatenate(faces)
 
 
-def main(folder):
+def main(folder, scale=1.0, pitch=4.0, out="thin"):
     folder = Path(folder)
     model = next(folder.glob("*.3mf"))
     geo = json.loads((folder / "georeference.json").read_text())
-    DEST.mkdir(parents=True, exist_ok=True)
+    dest = OUT / out
+    dest.mkdir(parents=True, exist_ok=True)
 
-    parts = load_parts(model)
+    # shrinking the model here (not in the slicer) keeps the plate thicknesses exact
+    parts = [(name, tris * scale) for name, tris in load_parts(model)]
     names = [p[0] for p in parts]
     every = np.concatenate([p[1].reshape(-1, 3) for p in parts])
     lo, hi = every.min(0), every.max(0)
@@ -172,20 +181,23 @@ def main(folder):
     thickness[building] = GROUND + height[building]
 
     inside = clean_outline(owner >= 0)
-    bottom = hollow_under(thickness)
+    # thin ribs under big roofs so they do not sag while printing, one every 2 pixels
+    bottom = hollow_under(thickness, 2 * pitch)
     # the outer rim must reach the bed, or the edge wall would have a gap under it
     rim = ndimage.binary_dilation(~np.pad(inside, ((0, 1), (0, 1))), iterations=3)
     bottom[rim] = 0
     verts, faces = plate_mesh(thickness, inside, bottom)
     assert check_watertight(faces), "plate is not watertight"
-    write_stl(DEST / "thin_map.stl", verts, faces)
+    write_stl(dest / "thin_map.stl", verts, faces)
     vol = volume_cm3(verts, faces)
     w_mm, h_mm = hi[0] - lo[0], hi[1] - lo[1]
-    print(f"thin_map.stl: {w_mm:.0f} x {h_mm:.0f} mm, {thickness[building].max():.1f} mm tall, "
+    panel_mm = PANEL_PX * pitch
+    assert max(w_mm, h_mm) <= panel_mm, f"map is bigger than the {panel_mm:.0f} mm panel"
+    print(f"thin_map.stl: {w_mm:.1f} x {h_mm:.1f} mm, {thickness[building].max():.1f} mm tall, "
           f"{len(faces):,} triangles, {vol * 1.24:.0f} g PLA")
 
     # 60 mm test piece around the Main Quad
-    r0, c0 = round((hi[1] - 20) / GRID), round((-20 - lo[0]) / GRID)
+    r0, c0 = round((hi[1] - 20 * scale) / GRID), round((-20 * scale - lo[0]) / GRID)
     n = round(60 / GRID)
     cut = np.zeros_like(inside)
     cut[r0:r0 + n, c0:c0 + n] = inside[r0:r0 + n, c0:c0 + n]
@@ -195,15 +207,14 @@ def main(folder):
     assert check_watertight(sf)
     sv[:, 0] -= c0 * GRID
     sv[:, 1] -= (thickness.shape[0] - 1 - r0 - n) * GRID
-    write_stl(DEST / "thin_sample.stl", sv, sf)
+    write_stl(dest / "thin_sample.stl", sv, sf)
 
     # Where the plate sits on the panel: centred, north up.
-    panel_mm = PANEL_PX * PANEL_PITCH
-    (DEST / "map.json").write_text(json.dumps({
+    (dest / "map.json").write_text(json.dumps({
         "proj4": geo["frame"]["proj4"],
-        "mm_per_metre": geo["printScaleMmPerMeter"],
+        "mm_per_metre": geo["printScaleMmPerMeter"] * scale,
         "model_centre_mm": [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2],
-        "panel_pixels": PANEL_PX, "pixel_pitch_mm": PANEL_PITCH,
+        "panel_pixels": PANEL_PX, "pixel_pitch_mm": pitch,
         "note": "project lon/lat with proj4 to metres (x east, y north), multiply by "
                 "mm_per_metre, subtract model_centre_mm, then "
                 f"col = (x + {panel_mm / 2}) / pitch, row = ({panel_mm / 2} - y) / pitch",
@@ -211,11 +222,11 @@ def main(folder):
 
     covered = np.pad(inside, ((0, 1), (0, 1)))
     # thickness.npy = how much plastic the light passes through at each point
-    np.save(DEST / "thickness.npy", np.where(covered, thickness - bottom, np.nan))
-    render(thickness, thickness - bottom, covered, w_mm, h_mm)
+    np.save(dest / "thickness.npy", np.where(covered, thickness - bottom, np.nan))
+    render(thickness, thickness - bottom, covered, w_mm, h_mm, dest)
 
 
-def render(thickness, plastic, inside, w_mm, h_mm):
+def render(thickness, plastic, inside, w_mm, h_mm, dest):
     fig, axes = plt.subplots(1, 2, figsize=(20, 10.5), facecolor="white")
     shade = LightSource(315, 45).hillshade(thickness, vert_exag=4, dx=GRID, dy=GRID)
     unlit = np.where(inside, 0.35 + 0.65 * shade, 1.0)
@@ -229,8 +240,14 @@ def render(thickness, plastic, inside, w_mm, h_mm):
     axes[1].set_title("Lit evenly from below (simulated)", fontsize=16)
     for ax in axes:
         ax.set_xlabel("mm")
-    fig.savefig(DEST / "preview.png", dpi=80, bbox_inches="tight")
+    fig.savefig(dest / "preview.png", dpi=80, bbox_inches="tight")
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    ap = argparse.ArgumentParser()
+    ap.add_argument("folder", help="folder with the .3mf and georeference.json")
+    ap.add_argument("--scale", type=float, default=1.0, help="shrink factor, e.g. 0.87")
+    ap.add_argument("--pitch", type=float, default=4.0, help="mm between LED pixels")
+    ap.add_argument("--out", default="thin", help="output folder name inside the outputs folder")
+    args = ap.parse_args()
+    main(args.folder, args.scale, args.pitch, args.out)

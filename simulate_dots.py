@@ -3,10 +3,11 @@
 Uses made-up people at well-known spots. It draws what the 64x64 LED
 matrix would show, then dims it by the plastic thickness above each pixel.
 
-Run after thin_map.py:  .venv/bin/python simulate_dots.py
+Run after thin_map.py:  .venv/bin/python simulate_dots.py [output folder name, default thin]
 """
 
 import json
+import sys
 
 import matplotlib
 import numpy as np
@@ -19,7 +20,7 @@ import matplotlib.pyplot as plt
 from build_terrain import OUT
 
 GRID = 0.3                       # must match thin_map.py
-DOT_PIXELS = 2                   # each person lights a 2x2 block (8 mm) so it is easy to see
+DOT_PIXELS = 2                   # each person lights a 2x2 block so it is easy to see
 PEOPLE = {                       # name: (lat, lon, colour) - example positions only
     "A": (37.4246, -122.1656, (1.0, 0.25, 0.25)),   # Stern Hall
     "B": (37.4275, -122.1703, (0.25, 0.6, 1.0)),    # Main Quad
@@ -40,8 +41,8 @@ def latlon_to_pixel(lat, lon, m, to_local):
     return int((half - y) // m["pixel_pitch_mm"]), int((x + half) // m["pixel_pitch_mm"])
 
 
-def main():
-    thin = OUT / "thin"
+def main(out="thin"):
+    thin = OUT / out
     m = json.loads((thin / "map.json").read_text())
     thickness = np.load(thin / "thickness.npy")
     inside = np.isfinite(thickness)
@@ -77,4 +78,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    main(*sys.argv[1:2])
