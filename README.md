@@ -2,6 +2,10 @@
 
 A 3D-printed map of Stanford that sits on an LED grid. Each light shows where a friend is by hooking it up to find my.
 
+![The map](docs/IMG_0936.jpeg)
+
+Took the LED Matrix Board found on Amazon [link](https://www.amazon.com/Compatible-Raspberry-Brightness-Adjustable-Chainable/dp/B0HDSXSF4N/ref=zg_bs_g_306756011_d_sccl_4/146-6618766-7270320?psc=1) and wired an ESP32 to it.
+
 ![The map](docs/IMG_0944.jpeg)
 
 ## View it in 3D
