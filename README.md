@@ -2,7 +2,7 @@
 
 A 3D-printed map of Stanford that sits on an LED grid. Each light shows where a friend is by hooking it up to find my.
 
-![The map](<img width="768" height="1024" alt="52D8E600-5E52-46D8-9847-EC16257FE770_1_105_c" src="https://github.com/user-attachments/assets/5799a2b5-cb95-4c4b-8367-57d9d1f95f48" />)
+![The map](docs/IMG_0944.jpeg)
 
 ## View it in 3D
 
